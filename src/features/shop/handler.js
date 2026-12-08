@@ -535,13 +535,20 @@ async function handleSlipSubmit(interaction) {
     progressText = left > 0.01 ? `งวดถัดไปที่ต้องจ่าย : ${formatMoney(left)}` : '✅ ชำระครบตามราคาที่ตกลงแล้ว';
   }
 
-  if (channel?.send) {
-    await channel
+  // การ์ดบันทึกสลิป + รูปสลิป → ส่งให้ทีมงานในช่อง log เท่านั้น (ไม่โพสต์ในห้องลูกค้า)
+  const logId = config.shop.orderLogChannelId;
+  const logChannel = logId
+    ? await interaction.client?.channels?.fetch(logId).catch(() => null)
+    : null;
+  if (logChannel?.send) {
+    await logChannel
       .send({
         content: buildSlipRecordedContent(amount, interaction.user.id, transfer, stage?.label || null, progressText),
         files,
       })
-      .catch((err) => console.warn(`[shop] post slip failed: ${err.message}`));
+      .catch((err) => console.warn(`[shop] post slip log failed: ${err.message}`));
+  } else {
+    console.warn('[shop] ไม่ได้ตั้งช่อง log ออเดอร์ — ไม่ได้ส่งบันทึกสลิปให้ทีมงาน');
   }
   const paymentDayKey =
     paidAtDate && !Number.isNaN(paidAtDate.getTime()) ? dayKey(paidAtDate) : dayKey();
@@ -560,11 +567,9 @@ async function handleSlipSubmit(interaction) {
 
   // ยอดไม่ตรงราคา / สลิปน่าสงสัย → แจ้งทีมงานเท่านั้น (ไม่บอกผู้ซื้อ)
   if (priceMatch === false || warnings.length) {
-    const logId = config.shop.orderLogChannelId;
-    const log = logId ? await interaction.client?.channels?.fetch(logId).catch(() => null) : null;
-    if (log?.send) {
+    if (logChannel?.send) {
       const mention = buildStaffMention();
-      await log
+      await logChannel
         .send({
           content: [
             mention || null,

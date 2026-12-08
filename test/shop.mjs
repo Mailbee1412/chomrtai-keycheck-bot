@@ -358,8 +358,9 @@ check('เปิดฟอร์มแนบสลิป', calls.some((c) => c[0]
 
 calls.length = 0;
 check('ส่งสลิป สำเร็จ', (await handleShopInteraction(slipSubmitInteraction('350'))) === true);
-const slipPost = calls.find((c) => c[0] === 'roomSlipSend');
-check('โพสต์สลิปในห้อง', Boolean(slipPost), JSON.stringify(calls.map((c) => c[0])));
+const slipPost = calls.find((c) => c[0] === 'logSend');
+check('ส่งบันทึกสลิปเข้า log ทีมงาน', Boolean(slipPost), JSON.stringify(calls.map((c) => c[0])));
+check('ไม่โพสต์สลิปในห้องลูกค้า', !calls.some((c) => c[0] === 'roomSlipSend'));
 check('ข้อความสลิปมียอด', /350/.test(slipPost?.[1]?.content || ''));
 check('แนบไฟล์สลิป', (slipPost?.[1]?.files?.length || 0) === 1);
 check('บันทึกยอดจากสลิปในออเดอร์', store.getOrder('ch-room')?.amount === 350, JSON.stringify(store.getOrder('ch-room')));
@@ -1314,7 +1315,7 @@ easySlipMock({
 });
 calls.length = 0;
 check('ส่งสลิปแบบเว้นยอด (ให้บอทอ่าน)', (await handleShopInteraction(slipSubmitInteraction(''))) === true);
-const autoPost = calls.find((c) => c[0] === 'roomSlipSend');
+const autoPost = calls.find((c) => c[0] === 'logSend');
 const autoContent = autoPost?.[1]?.content || '';
 check('อ่านยอดจากสลิปอัตโนมัติ (500)', store.getOrder('ch-room')?.amount === 500, String(store.getOrder('ch-room')?.amount));
 check('โพสต์ข้อมูลการโอน (ธนาคารต้นทาง→ปลายทาง)', autoContent.includes('KBANK') && autoContent.includes('SCB'), autoContent.slice(0, 160));
@@ -1721,14 +1722,14 @@ const okPriceOrder = store.getOrder('ch-price');
 check('ยอดตรง: เก็บราคา/จำนวน/ยอดที่ควรได้', okPriceOrder?.unitPrice === 40 && okPriceOrder?.quantity === 3 && okPriceOrder?.expected === 120, JSON.stringify({ unitPrice: okPriceOrder?.unitPrice, quantity: okPriceOrder?.quantity, expected: okPriceOrder?.expected }));
 check('ยอดตรง: ทำเครื่องหมายตรง', okPriceOrder?.priceMatch === true, String(okPriceOrder?.priceMatch));
 check('ยอดตรง: ตอบผู้ซื้อว่ายอดตรง', calls.some((c) => c[0] === 'editReply' && /ยอดตรงกับราคา/.test(JSON.stringify(c[1]))));
-check('ยอดตรง: ไม่แจ้งทีมงาน', !calls.some((c) => c[0] === 'logSend'), JSON.stringify(calls.map((c) => c[0])));
+check('ยอดตรง: ส่งเฉพาะบันทึก ไม่มีแจ้งเตือนปัญหา', calls.some((c) => c[0] === 'logSend' && /บันทึกการชำระเงิน/.test(JSON.stringify(c[1]))) && !calls.some((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง|สลิปต้องตรวจสอบ/.test(JSON.stringify(c[1]))), JSON.stringify(calls.map((c) => c[0])));
 
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('100', '3', 'ch-price'));
 const badPriceOrder = store.getOrder('ch-price');
 check('ยอดไม่ตรง: ทำเครื่องหมายไม่ตรง', badPriceOrder?.priceMatch === false, String(badPriceOrder?.priceMatch));
 check('ยอดไม่ตรง: แจ้งทีมงานเข้าช่อง log', calls.some((c) => c[0] === 'logSend'), JSON.stringify(calls.map((c) => c[0])));
-const mismatchNotice = calls.find((c) => c[0] === 'logSend')?.[1]?.content || '';
+const mismatchNotice = calls.find((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง/.test(JSON.stringify(c[1])))?.[1]?.content || '';
 check('ยอดไม่ตรง: แจ้งยอดที่ควรได้ 120', mismatchNotice.includes('120'), mismatchNotice.slice(0, 120));
 check('ยอดไม่ตรง: แจ้งยอดจากสลิป 100', mismatchNotice.includes('100'));
 check('ยอดไม่ตรง: ไม่เตือนผู้ซื้อ', !calls.some((c) => c[0] === 'editReply' && /ยอดไม่ตรง/.test(JSON.stringify(c[1]))));
@@ -1739,7 +1740,7 @@ check('ไม่ใส่จำนวน = 1 หน่วย (999 != 40)', store
 
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('50', '1', 'ch-unknown-room'));
-check('ห้องไม่มีออเดอร์ → ไม่เทียบราคา (ไม่แจ้ง log)', !calls.some((c) => c[0] === 'logSend'));
+check('ห้องไม่มีออเดอร์ → ไม่เทียบราคา (ไม่มีแจ้งเตือนปัญหา)', !calls.some((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง|สลิปต้องตรวจสอบ/.test(JSON.stringify(c[1]))));
 
 // ---------- ราคาแบบเรต/100 ข้อความ (สินค้าคีย์จริง) ----------
 store.addOrder({
@@ -1765,7 +1766,7 @@ check('เรต/100: 300 ข้อความ × 39 = 117 ตรง', perOrder
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('195', '5', 'ch-per'));
 check('เรต/100: ผู้ซื้อกรอก 5 (ไม่ใช่ 500) → ไม่ตรง แจ้งทีมงาน', store.getOrder('ch-per')?.priceMatch === false && calls.some((c) => c[0] === 'logSend'));
-const perNotice = calls.find((c) => c[0] === 'logSend')?.[1]?.content || '';
+const perNotice = calls.find((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง/.test(JSON.stringify(c[1])))?.[1]?.content || '';
 check('เรต/100: แจ้งเตือนบอกเรต / 100 ข้อความ', perNotice.includes('/ 100 ข้อความ'), perNotice.slice(0, 200));
 
 calls.length = 0;
@@ -1818,7 +1819,7 @@ store.addOrder({
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('39', '100', 'ch-dupb'));
 check('ส่งสลิปซ้ำ (transRef เดียว) → แจ้งทีมงาน', calls.some((c) => c[0] === 'logSend'), JSON.stringify(calls.map((c) => c[0])));
-const dupNotice = calls.find((c) => c[0] === 'logSend')?.[1]?.content || '';
+const dupNotice = calls.find((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง|สลิปต้องตรวจสอบ/.test(JSON.stringify(c[1])))?.[1]?.content || '';
 check('แจ้งเตือน "สลิปนี้เคยถูกใช้แล้ว"', dupNotice.includes('เคยถูกใช้แล้ว'), dupNotice.slice(0, 200));
 
 // ---------- สลิปเก่า (paidAt มากกว่า 24 ชม.) ----------
@@ -1851,7 +1852,7 @@ store.addOrder({
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('39', '', 'ch-old'));
 check('สลิปเก่า → แจ้งทีมงาน', calls.some((c) => c[0] === 'logSend'));
-const oldNotice = calls.find((c) => c[0] === 'logSend')?.[1]?.content || '';
+const oldNotice = calls.find((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง|สลิปต้องตรวจสอบ/.test(JSON.stringify(c[1])))?.[1]?.content || '';
 check('แจ้งเตือน "สลิปเก่า"', oldNotice.includes('สลิปเก่า'), oldNotice.slice(0, 200));
 
 // ---------- โหมดไม่แท็กทีมงาน (ไว้เทส) ----------
@@ -1946,7 +1947,7 @@ check(
   'ข้อความในห้องบอกงวดที่ชำระ + ยอดที่ต้องจ่ายต่อ',
   calls.some(
     (c) =>
-      c[0] === 'roomSlipSend' &&
+      c[0] === 'logSend' &&
       /งวดที่ชำระ : มัดจำ 50%/.test(JSON.stringify(c[1])) &&
       /งวดถัดไปที่ต้องจ่าย : 500 ฿/.test(JSON.stringify(c[1])),
   ),
@@ -1970,7 +1971,7 @@ check('มัดจำ: ประวัติมี 2 งวด (deposit → bal
 check('สถานะหลังชำระครบ = ตรง', slipCheckStatus(dep2).label === 'ตรง', slipCheckStatus(dep2).label);
 check(
   'ข้อความในห้องแจ้งชำระครบแล้ว',
-  calls.some((c) => c[0] === 'roomSlipSend' && /ชำระครบตามราคาที่ตกลงแล้ว/.test(JSON.stringify(c[1]))),
+  calls.some((c) => c[0] === 'logSend' && /ชำระครบตามราคาที่ตกลงแล้ว/.test(JSON.stringify(c[1]))),
   JSON.stringify(calls.map((c) => c[0])),
 );
 check('งวดที่สอง: วันที่โอน = วันนี้', dep2?.payments?.[1]?.dayKey === '2026-11-27', String(dep2?.payments?.[1]?.dayKey));
@@ -2017,7 +2018,7 @@ await handleShopInteraction(slipSubmitInteraction('400', '1', 'ch-deposit-bad'))
 const depBad = store.getOrder('ch-deposit-bad');
 check('มัดจำไม่ตรง → แจ้งทีมงาน', calls.some((c) => c[0] === 'logSend'), JSON.stringify(calls.map((c) => c[0])));
 check('มัดจำไม่ตรง → ยังไม่ทำเครื่องหมายจ่ายมัดจำ', depBad?.expected === 500 && depBad?.priceMatch === false && depBad?.depositPaid !== true);
-check('แจ้งเตือนระบุงวดที่ชำระ', /งวดที่ชำระ : มัดจำ 50%/.test(calls.find((c) => c[0] === 'logSend')?.[1]?.content || ''));
+check('แจ้งเตือนระบุงวดที่ชำระ', /งวดที่ชำระ : มัดจำ 50%/.test(calls.find((c) => c[0] === 'logSend' && /ยอดสลิปไม่ตรง/.test(JSON.stringify(c[1])))?.[1]?.content || ''));
 
 console.log(failed === 0 ? '\nผ่านทั้งหมด ✅' : `\nมี ${failed} รายการที่ไม่ผ่าน ❌`);
 process.exit(failed === 0 ? 0 : 1);

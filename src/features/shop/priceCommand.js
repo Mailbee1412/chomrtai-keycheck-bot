@@ -149,17 +149,20 @@ function customerPriceEmbed(order) {
     .setTimestamp();
 }
 
-async function notifyCustomerPrice(interaction, order) {
+async function notifyCustomerPrice(interaction, order, { slipButton = false, closeButtons = false } = {}) {
   try {
     const channel = await interaction.client?.channels?.fetch?.(order.roomId);
     if (!channel?.send) return false;
     const product = getProduct(order.productId);
-    const withSlip = product?.type !== 'inquiry' && product?.type !== 'group';
-    const qr = withSlip ? resolveQrImage(product) : null;
+    const showQr = product?.type !== 'inquiry' && product?.type !== 'group';
+    const qr = showQr ? resolveQrImage(product) : null;
+    // ไม่แนบปุ่มซ้ำกับการ์ดห้องด้านบน — API ที่ยังไม่มีปุ่มสลิปจะได้เฉพาะปุ่มแนบสลิป
+    const components =
+      slipButton || closeButtons ? [buildRoomButtons({ withSlip: slipButton, withClose: closeButtons })] : [];
     const payload = {
       ...(order.userId ? { content: `<@${order.userId}>` } : {}),
       embeds: [customerPriceEmbed(order)],
-      components: [buildRoomButtons({ withSlip })],
+      ...(components.length ? { components } : {}),
     };
     if (qr) {
       const name = qr.custom ? `qr-${product.id}.png` : 'shop-qr.png';
@@ -201,6 +204,7 @@ export async function handlePriceCommand(interaction) {
     const currentProduct = getProduct(order.productId);
     // ออเดอร์ API ที่สร้างห้องมารอไว้ ต้องระบุประเภทก่อนตั้งราคา (แบบ B)
     const needsType = order.pendingType === true || currentProduct?.type === 'group';
+    const wasApiRoom = needsType;
     let typeProduct = null;
     if (typeId) {
       const candidate = getProduct(typeId);
@@ -247,7 +251,7 @@ export async function handlePriceCommand(interaction) {
       }
     }
 
-    const notified = await notifyCustomerPrice(interaction, updated);
+    const notified = await notifyCustomerPrice(interaction, updated, { slipButton: wasApiRoom });
     const summaryLines = [
       `${BULLET}ห้อง : <#${room.id}>`,
       `${BULLET}บริการ : ${updated.productName || updated.productId || '—'}`,

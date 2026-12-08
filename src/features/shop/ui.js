@@ -35,22 +35,24 @@ export function buildPackageOptions(product) {
   }));
 }
 
-// ปุ่มในห้องออเดอร์: แนบสลิป (ถ้ามี) + ปิดห้อง
-export function buildRoomButtons({ withSlip = true } = {}) {
+// ปุ่มในห้องออเดอร์: แนบสลิป (ถ้ามี) + ปุ่มปิดห้อง (ถ้าต้องการ)
+export function buildRoomButtons({ withSlip = true, withClose = true } = {}) {
   const row = new ActionRowBuilder();
   if (withSlip) {
     row.addComponents(
       new ButtonBuilder().setCustomId(SHOP_SLIP_BTN).setLabel('แนบสลิป').setStyle(ButtonStyle.Success),
     );
   }
-  row.addComponents(
-    new ButtonBuilder()
-      .setCustomId(SHOP_REQUEST_CLOSE_BTN)
-      .setLabel('แจ้งปิดห้อง')
-      .setEmoji('🔔')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(SHOP_CLOSE_BTN).setLabel('ปิดห้อง (ทีมงาน)').setStyle(ButtonStyle.Danger),
-  );
+  if (withClose) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(SHOP_REQUEST_CLOSE_BTN)
+        .setLabel('แจ้งปิดห้อง')
+        .setEmoji('🔔')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(SHOP_CLOSE_BTN).setLabel('ปิดห้อง (ทีมงาน)').setStyle(ButtonStyle.Danger),
+    );
+  }
   return row;
 }
 

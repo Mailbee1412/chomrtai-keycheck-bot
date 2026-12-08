@@ -1558,7 +1558,16 @@ await handlePriceCommand(priceInteraction({ staff: true, room: 'ch-no-order', pr
 check('ตั้งราคาห้อง: ห้องไม่มีออเดอร์ → แจ้งไม่พบ', calls.some((c) => c[0] === 'reply' && /ไม่พบออเดอร์/.test(JSON.stringify(c[1]))));
 
 store.addOrder(agreedThemeOrder('ch-agreed-slip'));
+calls.length = 0;
 await handlePriceCommand(priceInteraction({ staff: true, room: 'ch-agreed-slip', price: 250 }));
+const themePriceCard = calls.find(
+  (c) => c[0] === 'send' && /แจ้งราคาสำหรับออเดอร์นี้/.test(JSON.stringify(c[1])),
+)?.[1];
+check(
+  'การ์ดราคาห้องทั่วไป: ไม่มีปุ่มซ้ำกับการ์ดด้านบน',
+  !themePriceCard?.components,
+  JSON.stringify(themePriceCard?.components),
+);
 calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('250', '1', 'ch-agreed-slip'));
 const agreedSlip = store.getOrder('ch-agreed-slip');
@@ -1631,6 +1640,12 @@ check(
 check(
   'API แบบ B: การ์ดมีปุ่มแนบสลิป',
   JSON.stringify(apiPlanBCard?.components || []).includes('shop:slip'),
+  JSON.stringify(apiPlanBCard?.components),
+);
+check(
+  'API แบบ B: การ์ดราคาไม่มีปุ่มปิดห้องซ้ำ',
+  !JSON.stringify(apiPlanBCard?.components || []).includes('shop:requestClose') &&
+    !JSON.stringify(apiPlanBCard?.components || []).includes('shop:close'),
   JSON.stringify(apiPlanBCard?.components),
 );
 

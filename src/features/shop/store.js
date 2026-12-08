@@ -86,47 +86,8 @@ const DEFAULT_PRODUCTS = [
     id: 'commission-bot',
     name: '🧸 ◦ Commission Bot Sillytarvern',
     category: 'commission-bot',
-    type: 'group',
-    description: 'เลือกเจ้าของงาน/ประเภทคอมมิชชันที่ต้องการ แต่ละรายการมีบัญชีรับเงินของตัวเอง',
-    enabled: true,
-  },
-  {
-    id: 'commission-bot-1',
-    parent: 'commission-bot',
-    name: '👤 ◦ คอมมิชชัน 1',
-    category: 'commission-bot',
     type: 'bot',
-    description: 'งานคอมมิชชันของผู้ให้บริการคนที่ 1 — โอนตาม QR ของบริการนี้ในห้องออเดอร์',
-    qrImage: '',
-    enabled: true,
-  },
-  {
-    id: 'commission-bot-2',
-    parent: 'commission-bot',
-    name: '👤 ◦ คอมมิชชัน 2',
-    category: 'commission-bot',
-    type: 'bot',
-    description: 'งานคอมมิชชันของผู้ให้บริการคนที่ 2 — โอนตาม QR ของบริการนี้ในห้องออเดอร์',
-    qrImage: '',
-    enabled: true,
-  },
-  {
-    id: 'commission-bot-3',
-    parent: 'commission-bot',
-    name: '👤 ◦ คอมมิชชัน 3',
-    category: 'commission-bot',
-    type: 'bot',
-    description: 'งานคอมมิชชันของผู้ให้บริการคนที่ 3 — โอนตาม QR ของบริการนี้ในห้องออเดอร์',
-    qrImage: '',
-    enabled: true,
-  },
-  {
-    id: 'commission-bot-4',
-    parent: 'commission-bot',
-    name: '👤 ◦ คอมมิชชัน 4',
-    category: 'commission-bot',
-    type: 'bot',
-    description: 'งานคอมมิชชันของผู้ให้บริการคนที่ 4 — โอนตาม QR ของบริการนี้ในห้องออเดอร์',
+    description: 'งานคอมมิชชัน Sillytarvern — ทีมงานจะคุยรายละเอียดและตั้งราคาที่ตกลงในห้องนี้',
     qrImage: '',
     enabled: true,
   },
@@ -427,6 +388,24 @@ export function setOrderAgreedPrice(roomId, price) {
     order.depositPaid = false;
     order.balancePaid = false;
     order.fullyPaid = false;
+  }
+  writeJson(ORDERS_FILE, list);
+  return order;
+}
+
+// เปลี่ยนประเภท/สินค้าของออเดอร์ (ใช้ตอนทีมงานระบุประเภทคีย์ใน /ตั้งราคา)
+// อัปเดตเรตของประเภทใหม่ + ล้างสถานะ "รอระบุประเภท"
+export function setOrderProduct(roomId, product) {
+  const list = readOrders();
+  const order = list.find((o) => o.roomId === roomId);
+  if (!order) return null;
+  if (product) {
+    order.productId = product.id;
+    order.productName = product.name;
+    if (product.category) order.category = product.category;
+    order.unitPrice = product.price == null ? null : Math.max(0, Number(product.price) || 0);
+    order.pricePer = Number(product.pricePer) > 0 ? Number(product.pricePer) : 1;
+    order.pendingType = false;
   }
   writeJson(ORDERS_FILE, list);
   return order;

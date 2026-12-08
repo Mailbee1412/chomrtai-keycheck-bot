@@ -31,7 +31,11 @@ export function buildCatalogEmbed(products, { thumbnail = null } = {}) {
 }
 
 // ข้อความในห้องออเดอร์ที่สร้างให้ผู้ซื้อ
-export function buildServiceRoomContent(product, user, { withQr = false, customQr = false } = {}) {
+export function buildServiceRoomContent(
+  product,
+  user,
+  { withQr = false, customQr = false, pendingPrice = false } = {},
+) {
   const isInquiry = product?.type === 'inquiry';
   const lines = [
     isInquiry ? '✦ สอบถามทีมงาน · SHOP ✦' : '✦ ใบสั่งซื้อ · SHOP ✦',
@@ -54,6 +58,17 @@ export function buildServiceRoomContent(product, user, { withQr = false, customQ
       '✦ สอบถามเพิ่มเติม',
       `${BULLET}พิมพ์คำถามหรือรายละเอียดที่ต้องการปรึกษาในห้องนี้ได้เลย`,
       `${BULLET}ทีมงานจะตอบกลับโดยเร็วที่สุด`,
+    );
+  } else if (pendingPrice) {
+    // บริการกลุ่ม (เช่น API Key): สร้างห้องก่อน แล้วรอทีมงานระบุประเภท/แจ้งราคา
+    lines.push(
+      '✦ สถานะ',
+      `${BULLET}รับเรื่องแล้ว — ทีมงานกำลังคุยรายละเอียดกับคุณ`,
+      `${BULLET}เมื่อตกลงเสร็จ ทีมงานจะแจ้งราคาและ QR สำหรับชำระเงินในห้องนี้`,
+      '',
+      '✦ วิธีชำระเงิน',
+      `${BULLET}ยังไม่ต้องโอนตอนนี้ รอการ์ดแจ้งราคาจากทีมงานก่อน`,
+      `${BULLET}หลังได้รับราคาแล้ว กดปุ่ม "แนบสลิป" เพื่อส่งหลักฐานการโอน`,
     );
   } else {
     if (product.price != null) {

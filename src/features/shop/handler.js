@@ -6,7 +6,6 @@ import { config, DATA_DIR, ROOT_DIR } from '../../config.js';
 import {
   ensureSeeded,
   listTopProducts,
-  getChildren,
   getProduct,
   addOrder,
   listOrders,
@@ -79,10 +78,6 @@ const SHORT_PRODUCT_IDS = {
   'api-key-angel-shot': 'angel-shot',
   'api-key-cosmo': 'cosmo',
   'api-key': 'api-key',
-  'commission-bot-1': 'commission-1',
-  'commission-bot-2': 'commission-2',
-  'commission-bot-3': 'commission-3',
-  'commission-bot-4': 'commission-4',
   'commission-bot': 'commission',
 };
 
@@ -113,6 +108,11 @@ function buildChannelName(product, user, seq) {
     .slice(0, 100)
     .replace(/-$/, '');
   return safe || `order-${orderNo}-${user?.id}`;
+}
+
+// ตั้งชื่อห้องจากข้อมูลออเดอร์ (ใช้ตอนเปลี่ยนประเภทแล้ว rename ห้อง)
+export function orderChannelName(product, order = {}) {
+  return buildChannelName(product, { username: order.userName, id: order.userId }, order.orderNo);
 }
 
 const ROOM_ALLOW = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory];
@@ -166,7 +166,7 @@ function findQrFile(p) {
   }
   return null;
 }
-function resolveQrImage(product) {
+export function resolveQrImage(product) {
   const specific = String(product?.qrImage || '').trim();
   const foundSpecific = specific ? findQrFile(specific) : null;
   if (foundSpecific) return { path: foundSpecific, custom: true };
@@ -206,11 +206,14 @@ async function createServiceRoom(interaction, product) {
   if (!channel) return null;
 
   const mention = buildStaffMention();
-  const withSlip = product.type !== 'inquiry';
+  // บริการกลุ่ม (เช่น API Key): สร้างห้องก่อน แล้วให้ทีมงานระบุประเภท/ตั้งราคาทีหลัง (แบบ B)
+  const pendingType = product.type === 'group';
+  const withSlip = product.type !== 'inquiry' && !pendingType;
   const qr = withSlip ? resolveQrImage(product) : null;
   const body = buildServiceRoomContent(product, interaction.user, {
     withQr: Boolean(qr),
     customQr: Boolean(qr?.custom),
+    pendingPrice: pendingType,
   });
   const payload = {
     content: `${mention ? mention + '\n' : ''}${body}`,
@@ -231,6 +234,7 @@ async function createServiceRoom(interaction, product) {
     userName: interaction.user.username || null,
     productId: product.id,
     productName: product.name,
+    pendingType,
     unitPrice: product.price == null ? null : Math.max(0, Number(product.price) || 0),
     pricePer: Number(product.pricePer) > 0 ? Number(product.pricePer) : 1,
     amount: null,
@@ -261,19 +265,8 @@ async function handleProductSelect(interaction) {
     return true;
   }
 
-  // บริการที่มีตัวเลือกย่อย (เช่น Api key) → เปิดเมนูย่อยแบบส่วนตัว ไม่แตะแผง
-  const children = getChildren(productId);
-  if (children.length) {
-    await interaction
-      .reply({
-        content: `${product.name}\nเลือกประเภทที่ต้องการ`,
-        components: [buildProductSelect(children, 'เลือกประเภท')],
-        flags: MessageFlags.Ephemeral,
-      })
-      .catch((err) => console.warn(`[shop] submenu failed: ${err.message}`));
-    return true;
-  }
-
+  // บริการกลุ่มที่มีตัวเลือกย่อย (เช่น API Key) → สร้างห้องทันที
+  // ลูกค้าไม่ต้องเลือกประเภทย่อยเอง ทีมงานจะระบุประเภทตอนตั้งราคา (แบบ B)
   await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
   const room = await createServiceRoom(interaction, product).catch((err) => {
     console.warn(`[shop] createServiceRoom failed: ${err.message}`);
@@ -281,7 +274,9 @@ async function handleProductSelect(interaction) {
   });
 
   const content = room
-    ? `✅ สร้างห้องสำหรับ "${product.name}" แล้ว\nไปที่ห้องได้เลย: <#${room.id}>\nโอนชำระแล้วแนบสลิปในห้องได้เลยครับ`
+    ? product.type === 'group'
+      ? `✅ สร้างห้องสำหรับ "${product.name}" แล้ว\nไปที่ห้องได้เลย: <#${room.id}>\nทีมงานจะแจ้งราคาและ QR ให้ในห้องครับ`
+      : `✅ สร้างห้องสำหรับ "${product.name}" แล้ว\nไปที่ห้องได้เลย: <#${room.id}>\nโอนชำระแล้วแนบสลิปในห้องได้เลยครับ`
     : '❌ สร้างห้องไม่สำเร็จ กรุณาแจ้งทีมงาน';
   await interaction.editReply({ content }).catch(() => {});
   return true;
@@ -405,8 +400,10 @@ async function handleCloseRoom(interaction) {
 async function handleSlipButton(interaction) {
   const order = getOrder(interaction.channel?.id);
   const product = order ? getProduct(order.productId) : null;
+  // ตั้งราคาเหมารวมแล้ว → ไม่ต้องถามจำนวน (ยอดคิดจากราคาที่ตกลง)
+  const hideQuantity = order?.agreedPrice != null;
   try {
-    await interaction.showModal(buildSlipModal(product));
+    await interaction.showModal(buildSlipModal(product, { hideQuantity }));
   } catch (err) {
     console.warn(`[shop] showModal(slip) failed: ${err.message}`);
     await interaction

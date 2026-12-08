@@ -1,16 +1,20 @@
-import { EmbedBuilder, SlashCommandBuilder, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { config } from '../../config.js';
 import {
   listProducts,
   getProduct,
+  getChildren,
   setProductPrice,
   ensureSeeded,
   getOrder,
+  setOrderProduct,
   setOrderAgreedPrice,
   depositParts,
   paymentStage,
 } from './store.js';
 import { formatMoney } from './embeds.js';
+import { buildRoomButtons } from './ui.js';
+import { resolveQrImage, orderChannelName } from './handler.js';
 
 export const PRICE_COMMAND_NAME = 'ตั้งราคา';
 
@@ -43,6 +47,21 @@ export function priceCommandJSON() {
     builder.addStringOption((opt) => {
       opt.setName('product').setDescription('เลือกบริการ').setRequired(false);
       for (const p of products) {
+        opt.addChoices({ name: p.name.slice(0, 100), value: p.id });
+      }
+      return opt;
+    });
+  }
+
+  // ประเภทคีย์ API — ใช้ตอนตั้งราคาห้อง API (แบบ B)
+  const apiTypes = getChildren('api-key').slice(0, 25);
+  if (apiTypes.length) {
+    builder.addStringOption((opt) => {
+      opt
+        .setName('type')
+        .setDescription('ประเภทคีย์ API (บังคับเมื่อตั้งราคาห้อง API)')
+        .setRequired(false);
+      for (const p of apiTypes) {
         opt.addChoices({ name: p.name.slice(0, 100), value: p.id });
       }
       return opt;
@@ -106,22 +125,27 @@ function priceStatus(order) {
   return `รอแนบสลิปมัดจำ ${formatMoney(parts.deposit)}`;
 }
 
-// โพสต์ราคาที่ตกลงให้ลูกค้าเห็นในห้องออเดอร์ (Discord ส่ง modal ให้คนกดได้คนเดียว → ใช้ข้อความแทน)
+// การ์ดแจ้งราคา/รายละเอียดการชำระเงินให้ลูกค้าเห็นในห้องออเดอร์
 function customerPriceEmbed(order) {
+  const product = getProduct(order.productId);
+  const lines = [DIVIDER, `${BULLET}บริการ : ${order.productName || order.productId || '—'}`];
+  if (order.agreedPrice != null) {
+    lines.push(`${BULLET}ราคาที่ตกลง : ${formatMoney(order.agreedPrice)}`);
+    lines.push(...depositLines(order));
+    lines.push(`${BULLET}สถานะ : ${priceStatus(order)}`);
+  } else if (product?.price != null) {
+    lines.push(`${BULLET}เรต : ${formatMoney(product.price)} / ${unitLabel(product)}`);
+    lines.push(`${BULLET}เลือกจำนวนที่ซื้อตอนแนบสลิป`);
+    lines.push(`${BULLET}สถานะ : รอแนบสลิป`);
+  } else {
+    lines.push(`${BULLET}ราคา : รอทีมงานแจ้ง`);
+  }
+  lines.push(`${BULLET}วิธีชำระ : สแกน QR ด้านล่างเพื่อโอนเงิน`);
+  lines.push(DIVIDER, 'กดปุ่ม "แนบสลิป" ด้านล่างได้เลยครับ');
   return new EmbedBuilder()
     .setColor(SHOP_GOLD)
     .setTitle('🏷️ แจ้งราคาสำหรับออเดอร์นี้')
-    .setDescription(
-      [
-        DIVIDER,
-        `${BULLET}บริการ : ${order.productName || order.productId || '—'}`,
-        `${BULLET}ราคาที่ตกลง : ${formatMoney(order.agreedPrice)}`,
-        ...depositLines(order),
-        `${BULLET}สถานะ : ${priceStatus(order)}`,
-        DIVIDER,
-        'กดปุ่ม "แนบสลิป" ด้านล่างได้เลยครับ',
-      ].join('\n'),
-    )
+    .setDescription(lines.join('\n'))
     .setTimestamp();
 }
 
@@ -129,10 +153,19 @@ async function notifyCustomerPrice(interaction, order) {
   try {
     const channel = await interaction.client?.channels?.fetch?.(order.roomId);
     if (!channel?.send) return false;
-    await channel.send({
+    const product = getProduct(order.productId);
+    const withSlip = product?.type !== 'inquiry' && product?.type !== 'group';
+    const qr = withSlip ? resolveQrImage(product) : null;
+    const payload = {
       ...(order.userId ? { content: `<@${order.userId}>` } : {}),
       embeds: [customerPriceEmbed(order)],
-    });
+      components: [buildRoomButtons({ withSlip })],
+    };
+    if (qr) {
+      const name = qr.custom ? `qr-${product.id}.png` : 'shop-qr.png';
+      payload.files = [new AttachmentBuilder(qr.path, { name })];
+    }
+    await channel.send(payload);
     return true;
   } catch (err) {
     console.warn(`[price] โพสต์แจ้งราคาในห้องไม่สำเร็จ: ${err.message}`);
@@ -154,7 +187,7 @@ export async function handlePriceCommand(interaction) {
   const priceArg = interaction.options.getNumber('price', false);
   const room = interaction.options.getChannel?.('room', false) || null;
 
-  // โหมดตั้งราคาต่อห้อง — ใช้กับบริการที่ไม่มีเรตคงที่ (Theme / Commission Bot)
+  // โหมดตั้งราคาต่อห้อง
   if (room) {
     const order = getOrder(room.id);
     if (!order) {
@@ -163,7 +196,33 @@ export async function handlePriceCommand(interaction) {
         .catch(() => {});
       return true;
     }
-    if (priceArg == null) {
+
+    const typeId = interaction.options.getString?.('type', false) || null;
+    const currentProduct = getProduct(order.productId);
+    // ออเดอร์ API ที่สร้างห้องมารอไว้ ต้องระบุประเภทก่อนตั้งราคา (แบบ B)
+    const needsType = order.pendingType === true || currentProduct?.type === 'group';
+    let typeProduct = null;
+    if (typeId) {
+      const candidate = getProduct(typeId);
+      if (!candidate || candidate.type === 'group' || candidate.parent !== 'api-key') {
+        await interaction
+          .reply({ content: '❌ ไม่พบประเภทคีย์นี้', flags: MessageFlags.Ephemeral })
+          .catch(() => {});
+        return true;
+      }
+      typeProduct = candidate;
+    } else if (needsType) {
+      await interaction
+        .reply({
+          content: '❌ ต้องเลือกประเภท (type) ก่อนตั้งราคาห้อง API',
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return true;
+    }
+
+    // ไม่ได้ตั้งราคาใหม่และไม่ได้เปลี่ยนประเภท → แสดงข้อมูลปัจจุบัน
+    if (priceArg == null && !typeProduct) {
       await replyWithEmbed(interaction, `🏷️ ราคาที่ตกลง · ${order.productName || order.productId || 'ออเดอร์'}`, [
         `${BULLET}ห้อง : <#${room.id}>`,
         `${BULLET}ราคาที่ตกลง : ${order.agreedPrice == null ? '— ยังไม่ตั้ง' : formatMoney(order.agreedPrice)}`,
@@ -173,17 +232,36 @@ export async function handlePriceCommand(interaction) {
       ]).catch(() => {});
       return true;
     }
-    const updated = setOrderAgreedPrice(room.id, priceArg);
+
+    let updated = order;
+    if (typeProduct) updated = setOrderProduct(room.id, typeProduct) || updated;
+    if (priceArg != null) updated = setOrderAgreedPrice(room.id, priceArg) || updated;
+
+    // เปลี่ยนชื่อห้องตามประเภทที่เลือก เพื่อให้หา/ดูย้อนหลังง่าย
+    if (typeProduct) {
+      const channel = await interaction.client?.channels?.fetch?.(room.id).catch(() => null);
+      if (channel?.setName) {
+        await channel
+          .setName(orderChannelName(typeProduct, updated), 'ระบุประเภทออเดอร์')
+          .catch((err) => console.warn(`[price] เปลี่ยนชื่อห้องไม่สำเร็จ: ${err.message}`));
+      }
+    }
+
     const notified = await notifyCustomerPrice(interaction, updated);
-    await replyWithEmbed(interaction, '✅ ตั้งราคาที่ตกลงให้ห้องนี้แล้ว', [
+    const summaryLines = [
       `${BULLET}ห้อง : <#${room.id}>`,
       `${BULLET}บริการ : ${updated.productName || updated.productId || '—'}`,
-      `${BULLET}ราคาที่ตกลง : ${formatMoney(updated.agreedPrice)}`,
-      ...depositLines(updated),
-      `${BULLET}ผลตรวจตอนนี้ : ${priceStatus(updated)}`,
-      `${BULLET}แจ้งลูกค้าในห้อง : ${notified ? '✅ แล้ว' : '⚠️ ไม่สำเร็จ (ตรวจสิทธิ์บอทในห้อง)'}`,
-      `${BULLET}ถ้าแนบสลิปไปแล้ว บอทเทียบยอดให้ทันที (ไม่ต้องแนบใหม่)`,
-    ]).catch(() => {});
+    ];
+    if (updated.agreedPrice != null) {
+      summaryLines.push(`${BULLET}ราคาที่ตกลง : ${formatMoney(updated.agreedPrice)}`);
+    } else {
+      summaryLines.push(`${BULLET}ราคา : ใช้เรตของประเภท (ยังไม่ override)`);
+    }
+    summaryLines.push(...depositLines(updated));
+    summaryLines.push(`${BULLET}ผลตรวจตอนนี้ : ${priceStatus(updated)}`);
+    summaryLines.push(`${BULLET}แจ้งลูกค้าในห้อง : ${notified ? '✅ แล้ว' : '⚠️ ไม่สำเร็จ (ตรวจสิทธิ์บอทในห้อง)'}`);
+    summaryLines.push(`${BULLET}ถ้าแนบสลิปไปแล้ว บอทเทียบยอดให้ทันที (ไม่ต้องแนบใหม่)`);
+    await replyWithEmbed(interaction, '✅ ตั้งราคาที่ตกลงให้ห้องนี้แล้ว', summaryLines).catch(() => {});
     return true;
   }
 

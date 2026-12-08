@@ -54,35 +54,38 @@ export function buildRoomButtons({ withSlip = true } = {}) {
   return row;
 }
 
-export function buildSlipModal(product = null) {
+export function buildSlipModal(product = null, { hideQuantity = false } = {}) {
   const modal = new ModalBuilder().setCustomId(SHOP_SLIP_MODAL).setTitle('แนบสลิปการชำระเงิน');
 
-  const packages = buildPackageOptions(product);
-  if (packages.length) {
-    const select = new StringSelectMenuBuilder()
-      .setCustomId(SLIP_FIELD_IDS.quantity)
-      .setPlaceholder('เลือกจำนวนที่ซื้อ')
-      .setMinValues(1)
-      .setMaxValues(1)
-      .addOptions(
-        packages.map((p) => new StringSelectMenuOptionBuilder().setLabel(p.label).setValue(String(p.qty))),
+  // ออเดอร์ที่ตั้งราคาเหมารวมแล้ว ไม่ต้องถามจำนวน (ยอดคิดจากราคาที่ตกลง)
+  if (!hideQuantity) {
+    const packages = buildPackageOptions(product);
+    if (packages.length) {
+      const select = new StringSelectMenuBuilder()
+        .setCustomId(SLIP_FIELD_IDS.quantity)
+        .setPlaceholder('เลือกจำนวนที่ซื้อ')
+        .setMinValues(1)
+        .setMaxValues(1)
+        .addOptions(
+          packages.map((p) => new StringSelectMenuOptionBuilder().setLabel(p.label).setValue(String(p.qty))),
+        );
+      modal.addLabelComponents(
+        new LabelBuilder().setLabel('จำนวนที่ซื้อ').setStringSelectMenuComponent(select),
       );
-    modal.addLabelComponents(
-      new LabelBuilder().setLabel('จำนวนที่ซื้อ').setStringSelectMenuComponent(select),
-    );
-  } else {
-    modal.addLabelComponents(
-      new LabelBuilder()
-        .setLabel('จำนวนที่ซื้อ')
-        .setDescription('ใส่จำนวนที่ซื้อ (เว้นว่าง = 1)')
-        .setTextInputComponent(
-          new TextInputBuilder()
-            .setCustomId(SLIP_FIELD_IDS.quantity)
-            .setStyle(TextInputStyle.Short)
-            .setPlaceholder('1')
-            .setRequired(false),
-        ),
-    );
+    } else {
+      modal.addLabelComponents(
+        new LabelBuilder()
+          .setLabel('จำนวนที่ซื้อ')
+          .setDescription('ใส่จำนวนที่ซื้อ (เว้นว่าง = 1)')
+          .setTextInputComponent(
+            new TextInputBuilder()
+              .setCustomId(SLIP_FIELD_IDS.quantity)
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('1')
+              .setRequired(false),
+          ),
+      );
+    }
   }
 
   modal.addLabelComponents(

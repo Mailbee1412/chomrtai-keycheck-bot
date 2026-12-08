@@ -223,19 +223,14 @@ const { DATA_DIR } = await import('../src/config.js');
 store.ensureSeeded();
 const products = store.listProducts({ onlyEnabled: true });
 const topProducts = store.listTopProducts({ onlyEnabled: true });
-check('มีบริการเริ่มต้น 13 รายการ (5 หลัก + 4 คีย์ย่อย + 4 คอมมิชชันย่อย)', products.length === 13, String(products.length));
+check('มีบริการเริ่มต้น 9 รายการ (5 หลัก + 4 คีย์ย่อย)', products.length === 9, String(products.length));
 check('มีบริการระดับบนสุด 5 รายการ', topProducts.length === 5, String(topProducts.length));
 check('ดึงบริการด้วย id ได้', store.getProduct('api-key')?.name === '🔑 ◦ API Key', String(store.getProduct('api-key')?.name));
 check('Api key เป็นกลุ่มที่มี 4 ตัวเลือกย่อย', store.getChildren('api-key').length === 4, String(store.getChildren('api-key').length));
 check('Commission Bot เปลี่ยนชื่อเป็น Sillytarvern', store.getProduct('commission-bot')?.name === '🧸 ◦ Commission Bot Sillytarvern', String(store.getProduct('commission-bot')?.name));
-check('Commission Bot เป็นกลุ่ม', store.getProduct('commission-bot')?.type === 'group', String(store.getProduct('commission-bot')?.type));
-check('Commission Bot มี 4 ตัวเลือกย่อย', store.getChildren('commission-bot').length === 4, String(store.getChildren('commission-bot').length));
-check(
-  'คอมมิชชันย่อยทั้ง 4 อ้าง parent + มีช่อง qrImage',
-  ['commission-bot-1', 'commission-bot-2', 'commission-bot-3', 'commission-bot-4'].every(
-    (id) => store.getProduct(id)?.parent === 'commission-bot' && 'qrImage' in store.getProduct(id),
-  ),
-);
+check('Commission Bot ไม่ใช่กลุ่มย่อยอีกต่อไป', store.getProduct('commission-bot')?.type === 'bot', String(store.getProduct('commission-bot')?.type));
+check('Commission Bot ไม่มีตัวเลือกย่อย', store.getChildren('commission-bot').length === 0, String(store.getChildren('commission-bot').length));
+check('ไม่มีบริการย่อย commission-bot-1..4 แล้ว', ['commission-bot-1','commission-bot-2','commission-bot-3','commission-bot-4'].every((id) => !store.getProduct(id)));
 check('ตัวเลือกย่อยอ้าง parent', ['api-key-long-island', 'api-key-margarita', 'api-key-angel-shot', 'api-key-cosmo'].every((id) => store.getProduct(id)?.parent === 'api-key'));
 check('ไม่มีสินค้าที่ถูกลบ (Midnight Kiss)', !store.getProduct('api-key-midnight-kiss'), String(store.getProduct('api-key-midnight-kiss')?.name));
 
@@ -276,6 +271,10 @@ check('ฟอร์มแนบสลิปไม่มีช่องจำน�
 const plainModalJson = JSON.stringify(buildSlipModal(store.getProduct('theme')).toJSON().components);
 check('บริการไม่มีเรต → ฟอร์มใช้ช่องกรอกจำนวน', !plainModalJson.includes('เลือกจำนวนที่ซื้อ') && plainModalJson.includes('quantity') && !plainModalJson.includes('จำนวนเงิน'), plainModalJson.slice(0, 120));
 check('บริการไม่มีเรต → ไม่มีแพ็ก', buildPackageOptions(store.getProduct('theme')).length === 0);
+const hideQtyModalJson = JSON.stringify(
+  buildSlipModal(store.getProduct('api-key-cosmo'), { hideQuantity: true }).toJSON().components,
+);
+check('ฟอร์มสลิปแบบ override: ซ่อนช่องจำนวน', !hideQtyModalJson.includes('quantity'), hideQtyModalJson.slice(0, 120));
 
 // ---------- panel (embed การ์ดสี + โลโก้เซิร์ฟเวอร์, ไม่มีปุ่มเปิด/ปิดร้าน) ----------
 calls.length = 0;
@@ -297,23 +296,24 @@ check('แผงมีเมนูเลือกบริการบนแผ�
 check('แผงไม่มีปุ่มเปิดร้าน', !panelComp.includes('shop:open'));
 check('แผงไม่มีปุ่มปิดร้าน', !panelComp.includes('shop:closeShop'));
 
-// ---------- เลือก Api key → ขึ้นเมนูย่อย ----------
+// ---------- แบบ B: กด Api key → สร้างห้องทันที (ยังไม่ต้องเลือกประเภท) ----------
+const ordersFilePath = path.join(process.env.SHOP_DATA_DIR, 'shop-room-orders.json');
+const counterFilePath = path.join(process.env.SHOP_DATA_DIR, 'shop-counter.json');
 calls.length = 0;
 check('กด Api key สำเร็จ', (await handleShopInteraction(selectInteraction('shop:product', ['api-key']))) === true);
-const subReply = calls.find((c) => c[0] === 'reply');
-check('ขึ้นเมนูย่อยแบบ ephemeral', Boolean(subReply) && subReply[1].flags === 64, JSON.stringify(calls.map((c) => c[0])));
-const subComp = JSON.stringify(subReply?.[1]?.components || []);
-check('เมนูย่อยมี 4 ตัวเลือก', subComp.includes('api-key-long-island') && subComp.includes('api-key-cosmo') && subComp.includes('api-key-margarita'), subComp.slice(0, 80));
-check('กด Api key ไม่สร้างห้องทันที', !calls.some((c) => c[0] === 'channelCreate'));
+const apiGroupRoom = calls.find((c) => c[0] === 'channelCreate');
+check('กด Api key สร้างห้องทันที (ไม่มีเมนูย่อย)', Boolean(apiGroupRoom), JSON.stringify(calls.map((c) => c[0])));
+check('ชื่อห้อง API ใช้ชื่อย่อ api-key', /^order-\d{4}-api-key-tester$/.test(apiGroupRoom?.[1]?.name || ''), String(apiGroupRoom?.[1]?.name));
+check('กด Api key ไม่มีเมนูให้เลือกประเภท', !calls.some((c) => c[0] === 'reply' && /เลือกประเภท/.test(JSON.stringify(c[1]))));
+const apiGroupSend = calls.find((c) => c[0] === 'roomSend');
+const apiGroupJson = JSON.stringify(apiGroupSend?.[1] || {});
+check('ห้อง API ยังไม่แนบ QR/ปุ่มสลิป (รอตั้งราคา)', !apiGroupJson.includes('shop:slip') && !(apiGroupSend?.[1]?.files?.length || 0), apiGroupJson.slice(0, 120));
+check('ห้อง API บอกให้รอทีมงานแจ้งราคา', /ราคา/.test(apiGroupSend?.[1]?.content || ''), (apiGroupSend?.[1]?.content || '').slice(0, 160));
+check('ออเดอร์ API ถูกทำเครื่องหมายว่ารอระบุประเภท', store.getOrder('ch-room')?.pendingType === true);
+// เคลียร์ออเดอร์/ตัวนับ เพื่อให้เทสต์ลำดับห้องด้านล่างเริ่มที่ 0001 เหมือนเดิม
+fs.writeFileSync(ordersFilePath, '[]');
+fs.writeFileSync(counterFilePath, JSON.stringify({ order: 0 }));
 
-// ---------- กด Commission Bot → ขึ้นเมนูย่อย 4 บัญชี ----------
-calls.length = 0;
-check('กด Commission Bot สำเร็จ', (await handleShopInteraction(selectInteraction('shop:product', ['commission-bot']))) === true);
-const commissionSubReply = calls.find((c) => c[0] === 'reply');
-const commissionSubComp = JSON.stringify(commissionSubReply?.[1]?.components || []);
-check(' Commission ขึ้นเมนูย่อยแบบ ephemeral', commissionSubReply?.[1]?.flags === 64, JSON.stringify(calls.map((c) => c[0])));
-check('เมนูย่อย Commission มี 4 บัญชี', ['commission-bot-1', 'commission-bot-2', 'commission-bot-3', 'commission-bot-4'].every((id) => commissionSubComp.includes(id)), commissionSubComp.slice(0, 200));
-check('กด Commission ไม่สร้างห้องทันที', !calls.some((c) => c[0] === 'channelCreate'));
 
 // ---------- เลือกประเภทย่อย → สร้างห้อง ----------
 calls.length = 0;
@@ -1396,42 +1396,42 @@ check(
 );
 config.shop.qrImagePath = '';
 
-// ---------- QR แยกต่อบริการย่อยคอมมิชชัน ----------
+// ---------- QR คอมมิชชัน (ห้องเดียว) ----------
 const commissionQrTmp = path.join(os.tmpdir(), 'shop-commission-qr-test.png');
 const globalQrTmp = path.join(os.tmpdir(), 'shop-global-qr-test.png');
 for (const file of [commissionQrTmp, globalQrTmp]) fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-const commissionChild = store.getProduct('commission-bot-1');
-const originalCommissionQr = commissionChild.qrImage;
+const commissionProduct = store.getProduct('commission-bot');
+const originalCommissionQr = commissionProduct.qrImage;
 
 config.shop.qrImagePath = globalQrTmp;
-store.upsertProduct({ ...commissionChild, qrImage: commissionQrTmp });
+store.upsertProduct({ ...commissionProduct, qrImage: commissionQrTmp });
 calls.length = 0;
-await handleShopInteraction(selectInteraction('shop:product', ['commission-bot-1']));
+await handleShopInteraction(selectInteraction('shop:product', ['commission-bot']));
 const commissionSend = calls.find((c) => c[0] === 'roomSend');
 check(
-  'คอมย่อยแนบ QR ของบริการนั้น (ไม่ใช้ QR กลาง)',
-  commissionSend?.[1]?.files?.[0]?.name === 'qr-commission-bot-1.png',
+  'คอมมิชชันแนบ QR ของบริการนั้น (ไม่ใช้ QR กลาง)',
+  commissionSend?.[1]?.files?.[0]?.name === 'qr-commission-bot.png',
   JSON.stringify(commissionSend?.[1]?.files?.map((f) => f.name)),
 );
 check('ข้อความห้องบอกว่าเป็น QR ของบริการนี้', /QR ของบริการนี้/.test(commissionSend?.[1]?.content || ''), (commissionSend?.[1]?.content || '').slice(0, 160));
-const commissionRoom = calls.find((c) => c[0] === 'channelCreate');
-check('ชื่อห้องคอมย่อยใช้ชื่อย่อ commission-1', /^order-\d{4}-commission-1-tester$/.test(commissionRoom?.[1]?.name || ''), String(commissionRoom?.[1]?.name));
-const latestCommissionOrder = store.readOrders().filter((o) => o.productId === 'commission-bot-1').at(-1);
-check('ห้องคอมย่อยถูกตั้งให้จ่ายมัดจำ 50%', latestCommissionOrder?.depositPercent === 50, String(latestCommissionOrder?.depositPercent));
+const commissionRoomQr = calls.find((c) => c[0] === 'channelCreate');
+check('ชื่อห้องคอมมิชชันใช้ชื่อย่อ commission', /^order-\d{4}-commission-tester$/.test(commissionRoomQr?.[1]?.name || ''), String(commissionRoomQr?.[1]?.name));
+const latestCommissionOrder = store.readOrders().filter((o) => o.productId === 'commission-bot').at(-1);
+check('ห้องคอมมิชชันถูกตั้งให้จ่ายมัดจำ 50%', latestCommissionOrder?.depositPercent === 50, String(latestCommissionOrder?.depositPercent));
 
-store.upsertProduct({ ...store.getProduct('commission-bot-1'), qrImage: path.join(os.tmpdir(), 'shop-qr-missing.png') });
+store.upsertProduct({ ...store.getProduct('commission-bot'), qrImage: path.join(os.tmpdir(), 'shop-qr-missing.png') });
 calls.length = 0;
-await handleShopInteraction(selectInteraction('shop:product', ['commission-bot-1']));
+await handleShopInteraction(selectInteraction('shop:product', ['commission-bot']));
 const fallbackSend = calls.find((c) => c[0] === 'roomSend');
-check('QR ของบริการหาย → ใช้ QR กลางแทน', fallbackSend?.[1]?.files?.[0]?.name === 'shop-qr.png', JSON.stringify(fallbackSend?.[1]?.files?.map((f) => f.name)));
+check('QR คอมมิชชันหาย → ใช้ QR กลางแทน', fallbackSend?.[1]?.files?.[0]?.name === 'shop-qr.png', JSON.stringify(fallbackSend?.[1]?.files?.map((f) => f.name)));
 check('ข้อความห้องกลับมาบอก QR ร้าน', /QR ร้าน/.test(fallbackSend?.[1]?.content || ''), '');
 
 calls.length = 0;
 await handleShopInteraction(selectInteraction('shop:product', ['theme']));
 const themeWithGlobalQr = calls.find((c) => c[0] === 'roomSend');
-check('Theme ยังใช้ QR กลาง (ไม่ถูกคอมย่อยแก้)', themeWithGlobalQr?.[1]?.files?.[0]?.name === 'shop-qr.png', JSON.stringify(themeWithGlobalQr?.[1]?.files?.map((f) => f.name)));
+check('Theme ยังใช้ QR กลาง (ไม่ถูกคอมมิชชันแก้)', themeWithGlobalQr?.[1]?.files?.[0]?.name === 'shop-qr.png', JSON.stringify(themeWithGlobalQr?.[1]?.files?.map((f) => f.name)));
 
-store.upsertProduct({ ...store.getProduct('commission-bot-1'), qrImage: originalCommissionQr });
+store.upsertProduct({ ...store.getProduct('commission-bot'), qrImage: originalCommissionQr });
 config.shop.qrImagePath = '';
 
 // ---------- ราคาต่อหน่วย (ตั้งผ่าน Discord) + เทียบยอดสลิป ----------
@@ -1444,7 +1444,7 @@ check(
   JSON.stringify((priceCommandJSON()?.options || []).map((o) => o.name)),
 );
 
-function priceInteraction({ staff = false, administrator = false, product = null, price = null, room = null } = {}) {
+function priceInteraction({ staff = false, administrator = false, product = null, price = null, room = null, type = null } = {}) {
   return {
     isChatInputCommand: () => true,
     commandName: PRICE_COMMAND_NAME,
@@ -1453,7 +1453,7 @@ function priceInteraction({ staff = false, administrator = false, product = null
       permissions: { has: (flag) => (flag === 8n ? administrator : false) },
     },
     options: {
-      getString: () => product,
+      getString: (name) => (name === 'type' ? type : product),
       getNumber: () => price,
       getChannel: () => (room ? { id: room } : null),
     },
@@ -1484,13 +1484,13 @@ check(
 );
 
 calls.length = 0;
-await handlePriceCommand(priceInteraction({ staff: true, product: 'commission-bot-2', price: 88 }));
+await handlePriceCommand(priceInteraction({ staff: true, product: 'commission-bot', price: 88 }));
 check(
   'ตั้งเรตสินค้า (ไม่ใช่รายห้อง) → ไม่โพสต์ราคาในห้อง',
   !calls.some((c) => c[0] === 'send' && /แจ้งราคาสำหรับออเดอร์นี้/.test(JSON.stringify(c[1]))),
   JSON.stringify(calls.map((c) => c[0])),
 );
-store.setProductPrice('commission-bot-2', null);
+store.setProductPrice('commission-bot', null);
 
 // ---------- ราคาที่ตกลงต่อห้อง (บริการไม่มีเรตคงที่ เช่น Theme / Commission) ----------
 function agreedThemeOrder(roomId, amount = null) {
@@ -1562,6 +1562,142 @@ calls.length = 0;
 await handleShopInteraction(slipSubmitInteraction('250', '1', 'ch-agreed-slip'));
 const agreedSlip = store.getOrder('ch-agreed-slip');
 check('สลิป Theme ใช้ราคาที่ตกลง (250) → ตรง', agreedSlip?.expected === 250 && agreedSlip?.priceMatch === true);
+
+// ---------- แบบ B: API ตั้งราคา + ประเภท ภายหลัง ----------
+function pendingApiOrder(roomId, orderNo) {
+  return {
+    roomId,
+    orderNo,
+    userId: 'u1',
+    userName: 'tester',
+    productId: 'api-key',
+    productName: '🔑 ◦ API Key',
+    unitPrice: null,
+    pricePer: 1,
+    amount: null,
+    slipUrls: [],
+    payments: [],
+    pendingType: true,
+    expected: null,
+    priceMatch: null,
+    dayKey: store.dayKey(),
+    createdAt: new Date().toISOString(),
+    closedAt: null,
+  };
+}
+
+store.addOrder(pendingApiOrder('ch-api-b', 501));
+calls.length = 0;
+await handlePriceCommand(priceInteraction({ staff: true, room: 'ch-api-b', price: 350 }));
+check(
+  'API แบบ B: ไม่ระบุประเภท → ตั้งราคาไม่ได้',
+  store.getOrder('ch-api-b')?.agreedPrice == null &&
+    store.getOrder('ch-api-b')?.productId === 'api-key' &&
+    calls.some((c) => c[0] === 'reply' && /ประเภท/.test(JSON.stringify(c[1]))),
+  JSON.stringify(calls.map((c) => c[0])),
+);
+
+calls.length = 0;
+await handlePriceCommand(
+  priceInteraction({ staff: true, room: 'ch-api-b', price: 350, type: 'api-key-cosmo' }),
+);
+const apiPlanB = store.getOrder('ch-api-b');
+check(
+  'API แบบ B: บันทึกประเภท Cosmo',
+  apiPlanB?.productId === 'api-key-cosmo' && /Cosmo/.test(apiPlanB?.productName || ''),
+  JSON.stringify({ id: apiPlanB?.productId, name: apiPlanB?.productName }),
+);
+check('API แบบ B: ล้างสถานะรอระบุประเภท', apiPlanB?.pendingType === false);
+check(
+  'API แบบ B: เก็บเรต 100 ข้อความของประเภท',
+  apiPlanB?.unitPrice === 79 && apiPlanB?.pricePer === 100,
+  JSON.stringify({ unitPrice: apiPlanB?.unitPrice, pricePer: apiPlanB?.pricePer }),
+);
+check(
+  'API แบบ B: override ราคาที่ตกลง 350',
+  apiPlanB?.agreedPrice === 350 && apiPlanB?.expected === 350,
+  JSON.stringify({ agreedPrice: apiPlanB?.agreedPrice, expected: apiPlanB?.expected }),
+);
+const apiPlanBCard = calls.find(
+  (c) => c[0] === 'send' && /แจ้งราคาสำหรับออเดอร์นี้/.test(JSON.stringify(c[1])),
+)?.[1];
+const apiPlanBCardJson = JSON.stringify(apiPlanBCard?.embeds || []);
+check(
+  'API แบบ B: การ์ดบอกประเภท + ราคา',
+  /Cosmo/.test(apiPlanBCardJson) && /350 ฿/.test(apiPlanBCardJson),
+  apiPlanBCardJson.slice(0, 200),
+);
+check(
+  'API แบบ B: การ์ดมีปุ่มแนบสลิป',
+  JSON.stringify(apiPlanBCard?.components || []).includes('shop:slip'),
+  JSON.stringify(apiPlanBCard?.components),
+);
+
+// override แล้ว → ยอดคิดจากราคาที่ตกลง ไม่คูณจำนวน
+calls.length = 0;
+await handleShopInteraction(slipSubmitInteraction('350', '5', 'ch-api-b'));
+check(
+  'API แบบ B: override → ใช้ราคาที่ตกลง ไม่คูณจำนวน',
+  store.getOrder('ch-api-b')?.expected === 350 && store.getOrder('ch-api-b')?.priceMatch === true,
+  JSON.stringify({
+    expected: store.getOrder('ch-api-b')?.expected,
+    priceMatch: store.getOrder('ch-api-b')?.priceMatch,
+  }),
+);
+
+// เปลี่ยนชื่อห้องตามประเภท (mock channel ที่มี setName)
+const renameCalls = [];
+const renameInteraction = priceInteraction({
+  staff: true,
+  room: 'ch-api-b',
+  price: 400,
+  type: 'api-key-long-island',
+});
+renameInteraction.client = {
+  channels: {
+    fetch: async (id) => ({
+      id,
+      send: async (p) => calls.push(['send', p]),
+      setName: async (name, reason) => renameCalls.push([name, reason]),
+    }),
+  },
+};
+calls.length = 0;
+await handlePriceCommand(renameInteraction);
+check(
+  'API แบบ B: เปลี่ยนชื่อห้องตามประเภท',
+  renameCalls.some(([name]) => /^order-0501-long-island-tester$/.test(name)),
+  JSON.stringify(renameCalls),
+);
+
+// ประเภทอย่างเดียว (ไม่ override ราคา) → ใช้เรต 100 ข้อความเดิม
+store.addOrder(pendingApiOrder('ch-api-rate', 502));
+calls.length = 0;
+await handlePriceCommand(priceInteraction({ staff: true, room: 'ch-api-rate', type: 'api-key-margarita' }));
+const apiRate = store.getOrder('ch-api-rate');
+check(
+  'API แบบ B: เลือกประเภทอย่างเดียว → ใช้เรต 39/100',
+  apiRate?.productId === 'api-key-margarita' &&
+    apiRate?.unitPrice === 39 &&
+    apiRate?.pricePer === 100 &&
+    apiRate?.agreedPrice == null,
+  JSON.stringify({
+    id: apiRate?.productId,
+    unitPrice: apiRate?.unitPrice,
+    pricePer: apiRate?.pricePer,
+    agreedPrice: apiRate?.agreedPrice,
+  }),
+);
+calls.length = 0;
+await handleShopInteraction(slipSubmitInteraction('117', '300', 'ch-api-rate'));
+check(
+  'API แบบ B: ไม่ override → คิดตามเรต 100 ข้อความ',
+  store.getOrder('ch-api-rate')?.expected === 117 && store.getOrder('ch-api-rate')?.priceMatch === true,
+  JSON.stringify({
+    expected: store.getOrder('ch-api-rate')?.expected,
+    priceMatch: store.getOrder('ch-api-rate')?.priceMatch,
+  }),
+);
 
 // ---------- เทียบยอดสลิปกับ (ราคา ÷ ต่อกี่หน่วย × จำนวน) ----------
 store.addOrder({
